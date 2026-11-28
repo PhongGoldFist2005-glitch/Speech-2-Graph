@@ -1,0 +1,7 @@
+(speechre) phong@sotatek-Z790-D-DDR4:/mnt/data2tb/phong/speech2graph/SpeechRE-MCAM/IWSLT/Data$ python config_audio_path.py --audio_dir /mnt/data2tb/phong/speech2graph/SpeechRE-MCAM/IWSLT/Data/re-tacred_dev_test/audio/dev --tsv /mnt/data2tb/phong/speech2graph/SpeechRE-MCAM/IWSLT/Data/dev_tacred.tsv
+Tìm thấy 9350 key audio trong /mnt/data2tb/phong/speech2graph/SpeechRE-MCAM/IWSLT/Data/re-tacred_dev_test/audio/dev
+Đã ghi: /mnt/data2tb/phong/speech2graph/SpeechRE-MCAM/IWSLT/Data/dev_tacred.tsv (10233 dòng)
+[CẢNH BÁO] 883 id không tìm thấy file wav: ['dev-4', 'dev-38', 'dev-71', 'dev-87', 'dev-90', 'dev-119', 'dev-200', 'dev-230', 'dev-284', 'dev-311'] ..
+
+/mnt/data2tb/phong/speech2graph/SpeechRE-MCAM/IWSLT/Data/dev_tacred_top5.tsv : Thiếu nhiều
+=> tacred chưa có đủ files

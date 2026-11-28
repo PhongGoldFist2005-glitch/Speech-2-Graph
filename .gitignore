@@ -1,0 +1,17 @@
+agent_markdown/
+analyst_data/
+cache/
+pip-cache/
+tmp/
+web/
+speech2graph/SpeechRE-MCAM/IWSLT/Data/conll04/audio/
+speech2graph/SpeechRE-MCAM/IWSLT/Data/conll04/transcript/
+speech2graph/SpeechRE-MCAM/IWSLT/Data/mustc/en-ar
+speech2graph/SpeechRE-MCAM/IWSLT/Data/re-tacred_dev_test/audio/
+speech2graph/SpeechRE-MCAM/IWSLT/Data/re-tacred_dev_test/transcript/
+speech2graph/SpeechRE-MCAM/IWSLT/Data/re-tacred_train/audio/
+speech2graph/SpeechRE-MCAM/IWSLT/Data/re-tacred_train/transcript/
+speech2graph/SpeechRE-MCAM/IWSLT/fairseq_modules/data/europarlst_root/*
+*.pt
+cuda-keyring_1.0-1_all.deb
+.venv/
