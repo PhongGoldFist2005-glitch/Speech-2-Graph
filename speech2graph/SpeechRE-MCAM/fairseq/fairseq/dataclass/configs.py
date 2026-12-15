@@ -212,6 +212,10 @@ class DistributedTrainingConfig(FairseqDataclass):
     distributed_backend: str = field(
         default="nccl", metadata={"help": "distributed backend"}
     )
+    distributed_timeout_seconds: Optional[int] = field(
+        default=None,
+        metadata={"help": "process-group timeout in seconds; defaults to the backend timeout"},
+    )
     distributed_init_method: Optional[str] = field(
         default=None,
         metadata={

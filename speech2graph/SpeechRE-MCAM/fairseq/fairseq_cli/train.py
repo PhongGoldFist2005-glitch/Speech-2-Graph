@@ -16,6 +16,7 @@ from fairseq import (
     utils,
 )
 from fairseq.data import iterators
+from fairseq.data.audio.speech_to_text_dataset import BartBPETextEncoder
 from fairseq.data.plasma_utils import PlasmaStore
 from fairseq.dataclass.configs import FairseqConfig
 from fairseq.dataclass.utils import convert_namespace_to_omegaconf
@@ -86,8 +87,40 @@ def main(cfg: FairseqConfig) -> None:
     else:
         model = task.build_model(cfg.model)
 
-    task.decoder_tokenizer = model.bart
-    task.tgt_dict = model.bart.task.source_dictionary
+    bart_interface = model.bart
+    task.decoder_tokenizer = BartBPETextEncoder(
+        encoder_json=os.path.join(cfg.model.load_pretrained_decoder_from, "encoder.json"),
+        vocab_bpe=os.path.join(cfg.model.load_pretrained_decoder_from, "vocab.bpe"),
+        max_positions=min(bart_interface.max_positions),
+        special_tokens=bart_interface.special_tokens,
+    )
+    task.tgt_dict = bart_interface.task.source_dictionary
+
+    # Verify that BPE-only target encoding preserves the exact IDs produced by
+    # the existing BART interface before the dataset/workers use it.
+    tokenizer_cases = (
+        "Hello world.",
+        "I'm going to talk today about energy and climate.",
+        "<triplet> <subj> Barack Obama <obj> United States",
+        "<entity> climate change </entity> <blank>",
+        "Energy, climate, and AI: don't wait!",
+    )
+    for case_index, text in enumerate(tokenizer_cases, start=1):
+        expected = bart_interface.encode(text)
+        actual = task.decoder_tokenizer.encode(text, task.tgt_dict)
+        matches = torch.equal(expected.cpu(), actual.cpu())
+        logger.info(
+            "[BPE parity] case=%d match=%s text=%r token_ids=%s",
+            case_index,
+            matches,
+            text,
+            actual.tolist(),
+        )
+        if not matches:
+            raise RuntimeError(
+                "BPE-only encoder token IDs differ from BART for "
+                f"case {case_index}: {text!r}"
+            )
     logger.info("=========================")
     logger.info("model defining done")
     logger.info("=========================")
@@ -471,12 +504,6 @@ def validate(
                 logging_output,logging_outputs_t = trainer.valid_step(sample)  
                 logging_outputs.append(logging_outputs_t)
                 
-                
-                
-                
-                
-
-        
         stats = get_valid_stats(cfg, trainer, agg.get_smoothed_values())
         progress.print(stats, tag=subset, step=trainer.get_num_updates())
         valid_losses.append(stats[cfg.checkpoint.best_checkpoint_metric])  

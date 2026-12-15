@@ -477,9 +477,9 @@ class FairseqTask(object):
         if ignore_grad:
             loss *= 0
 
-        if (loss > 0.0):
-            with torch.autograd.profiler.record_function("backward"):
-                optimizer.backward(loss)
+        # A padded batch still has to participate in DDP gradient synchronization.
+        with torch.autograd.profiler.record_function("backward"):
+            optimizer.backward(loss)
 
         return loss, sample_size, logging_output
 

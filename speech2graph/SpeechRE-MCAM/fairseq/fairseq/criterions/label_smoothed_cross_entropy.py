@@ -40,6 +40,14 @@ class LabelSmoothedCrossEntropyCriterionConfig(FairseqDataclass):
         metadata={"help": "Ignore first N tokens"},
     )
     sentence_avg: bool = II("optimization.sentence_avg")
+    alpha: float = field(
+        default=1.0,
+        metadata={"help": "weight for the separately logged CL loss"},
+    )
+    beta: float = field(
+        default=1.0,
+        metadata={"help": "weight for the combined CTC and alignment term"},
+    )
 
 
 def label_smoothed_nll_loss(lprobs, target, epsilon, ignore_index=None, reduce=True):
@@ -116,6 +124,8 @@ class LabelSmoothedCrossEntropyCriterion(FairseqCriterion):
         label_smoothing,
         ignore_prefix_size=0,
         report_accuracy=False,
+        alpha=1.0,
+        beta=1.0,
     ):
         super().__init__(task)
         # 记录下损失函数参数
@@ -123,11 +133,11 @@ class LabelSmoothedCrossEntropyCriterion(FairseqCriterion):
         self.eps = label_smoothing
         self.ignore_prefix_size = ignore_prefix_size
         self.report_accuracy = report_accuracy
+        self.alpha = alpha
+        self.beta = beta
         # self.ctc_loss = torch.nn.CTCLoss(blank=self.padding_idx, reduction='mean')
         self.ctc_loss = torch.nn.CTCLoss(blank=50270, reduction='mean')
         self.Step = 0
-        self.N1 =1500.0
-        self.N = 300.0
 
         self.Loss = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 
@@ -167,10 +177,6 @@ class LabelSmoothedCrossEntropyCriterion(FairseqCriterion):
         # nll_loss = 0.1 * nll_loss10 + nll_loss11 + 0.1 * nll_loss20 + nll_loss21
         if model.training:
             self.Step += 1.0
-        alph = min(1.0, max(0.1, self.Step / self.N))
-        alph1 = min(0.5, (self.Step / self.N))
-        # alph1 = 0.1
-        # alph = 0.4
 
         # net_output10, net_output11, enc_out1, enc_out2, Loss, Loss1 = model(sample, self.Step)
         # loss10, nll_loss10 = self.compute_loss(model, net_output10, sample, reduce=reduce)
@@ -200,17 +206,15 @@ class LabelSmoothedCrossEntropyCriterion(FairseqCriterion):
             self.Loss[5] += Loss_CL.item()
 
 
-        loss = loss_s + loss_t + Loss_CL + CTC_loss + Loss_KD
-        nll_loss = nll_loss_s + nll_loss_t + Loss_CL + CTC_loss + Loss_KD
+        weighted_cl_loss = self.alpha * Loss_CL
+        weighted_ctc_loss = self.beta * CTC_loss
+        loss = loss_s + loss_t + weighted_cl_loss + weighted_ctc_loss + Loss_KD
+        nll_loss = nll_loss_s + nll_loss_t + weighted_cl_loss + weighted_ctc_loss + Loss_KD
 
         if(torch.isnan(loss).any() or torch.isinf(loss).any()):
             logger.info("============== Loss is NaN or Inf =============")
             logger.info("CTC Loss: {}, KL loss:{}, CL loss:{}".format(CTC_loss.item(), Loss_KD.item(), Loss_CL.item()))
             logger.info("Object Loss: {}, {}, {}".format(loss_t.item(),loss_m.item(), loss_s.item()))
-        # loss = loss11 + alph * (loss10 + Loss) + Loss1
-        # nll_loss = nll_loss11 + alph * (nll_loss10 + Loss) + Loss1
-        # loss = loss11 + alph * (loss10 + Loss + Loss1)
-        # nll_loss = nll_loss11 + alph * (nll_loss10 + Loss + Loss1)
         # breakpoint() 计算关系抽取的指标
         rel_precision, rel_recall, rel_f1, total = self.compute_re(decoder_out[0], sample)
         sample_size = (sample["target"].size(0) if self.sentence_avg else sample["ntokens"])

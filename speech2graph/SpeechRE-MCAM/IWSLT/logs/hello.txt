@@ -1,0 +1,3 @@
+Hello!
+
+Log summary: the training run ended with an NCCL watchdog failure; worker process 1 terminated with SIGABRT.

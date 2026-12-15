@@ -15,6 +15,7 @@ import warnings
 from argparse import Namespace
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Dict, List, Mapping, Optional
 
 import torch
@@ -245,6 +246,12 @@ def distributed_init(cfg: FairseqConfig):
         cfg = convert_namespace_to_omegaconf(cfg)
 
     if not cfg.common.tpu:
+        timeout_seconds = getattr(cfg.distributed_training, "distributed_timeout_seconds", None)
+        timeout_options = {}
+        if timeout_seconds is not None:
+            if timeout_seconds <= 0:
+                raise ValueError("distributed_timeout_seconds must be positive")
+            timeout_options["timeout"] = timedelta(seconds=timeout_seconds)
         if torch.distributed.is_available() and torch.distributed.is_initialized():
             warnings.warn(
                 "Distributed is already initialized, cannot initialize twice!"
@@ -261,6 +268,7 @@ def distributed_init(cfg: FairseqConfig):
                 init_method=cfg.distributed_training.distributed_init_method,
                 world_size=cfg.distributed_training.distributed_world_size,
                 rank=cfg.distributed_training.distributed_rank,
+                **timeout_options,
             )
             logger.info(
                 "initialized host {} as rank {}".format(
@@ -273,6 +281,9 @@ def distributed_init(cfg: FairseqConfig):
             if torch.cuda.is_available():
                 dist.all_reduce(torch.zeros(1).cuda())
 
+        if timeout_options:
+            # DDP and the final barrier use Fairseq's separate global group.
+            get_global_group(**timeout_options)
         cfg.distributed_training.distributed_rank = torch.distributed.get_rank()
     else:
         assert xm.xrt_world_size() == cfg.distributed_training.distributed_world_size
@@ -416,14 +427,15 @@ def get_world_size(group):
         return 1
 
 
-def get_global_group():
+def get_global_group(*, timeout: Optional[timedelta] = None):
     if use_xla():
         return new_groups([list(range(get_global_world_size()))])
     elif torch.distributed.is_initialized():
         if not hasattr(get_global_group, "_global_group"):
             # ideally we could use torch.distributed.group.WORLD, but it seems
             # to cause random NCCL hangs in some cases
-            get_global_group._global_group = dist.new_group()
+            group_options = {} if timeout is None else {"timeout": timeout}
+            get_global_group._global_group = dist.new_group(**group_options)
         return get_global_group._global_group
     else:
         return None

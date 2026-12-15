@@ -13,7 +13,7 @@ export SAVE_DIR=$IWSLT_ROOT/Save
 export HYDRA_FULL_ERROR=1
 
 
-export CUDA_VISIBLE_DEVICES=7
+export CUDA_VISIBLE_DEVICES=2
 #CUDA_VISIBLE_DEVICES=2,7 \
 python $FAIRSEQ_ROOT/fairseq_cli/hydra_train.py \
     --config-dir $IWSLT_ROOT/config/ \

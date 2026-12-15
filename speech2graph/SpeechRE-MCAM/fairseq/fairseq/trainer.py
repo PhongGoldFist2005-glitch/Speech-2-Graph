@@ -651,6 +651,7 @@ class Trainer(object):
 
         # forward and backward pass
         logging_outputs, sample_size, ooms = [], 0, 0
+        dummy_stats = None
         for i, sample in enumerate(samples):  # delayed update loop
             sample, is_dummy_batch = self._prepare_sample(sample)
             def maybe_no_sync():
@@ -680,8 +681,11 @@ class Trainer(object):
                         ignore_grad=is_dummy_batch,
                     )
                     del loss
-                logging_outputs.append(logging_output)
-                sample_size += sample_size_i
+                if is_dummy_batch:
+                    dummy_stats = (logging_output, sample_size_i)
+                else:
+                    logging_outputs.append(logging_output)
+                    sample_size += sample_size_i
 
                 # emptying the CUDA cache after the first step can
                 # reduce the chance of OOM
@@ -712,11 +716,9 @@ class Trainer(object):
                 # mark step here for every forward pass without a backward pass
                 self._xla_markstep_and_send_to_cpu()
 
-        if is_dummy_batch:
-            if torch.is_tensor(sample_size):
-                sample_size.zero_()
-            else:
-                sample_size *= 0.0
+        has_only_dummy = not logging_outputs and dummy_stats is not None
+        if has_only_dummy and torch.is_tensor(dummy_stats[1]):
+            sample_size = torch.zeros_like(dummy_stats[1])
 
         if torch.is_tensor(sample_size):
             sample_size = sample_size.float()
@@ -725,13 +727,16 @@ class Trainer(object):
 
         # gather logging outputs from all replicas
         if self._sync_stats():
+            if has_only_dummy:
+                # The fast reduction needs the same logging fields on every rank.
+                logging_outputs.append(dummy_stats[0])
             train_time = self._local_cumulative_training_time()
             logging_outputs, (
                 sample_size,
                 ooms,
                 total_train_time,
             ) = self._aggregate_logging_outputs(
-                logging_outputs, sample_size, ooms, train_time, ignore=is_dummy_batch
+                logging_outputs, sample_size, ooms, train_time, ignore=has_only_dummy
             )
             self._cumulative_training_time = (
                 total_train_time / self.data_parallel_world_size

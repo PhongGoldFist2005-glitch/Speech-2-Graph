@@ -56,6 +56,7 @@ BLOCKS2REGEX = {
     "decoder.encoder_attn": r"decoder.*\.encoder_attn\..*",
     "decoder.ffn": r"decoder.*\.fc[1-2]\..*",
 }
+NON_ENTITY_IDS = [0, 1, 2, 50268, 50269, 50270]   # module level
 # '<mask>': 50264, '<triplet>': 50265, '<subj>': 50266, '<obj>': 50267, '<entity>': 50268, '</entity>': 50269, '<blank>':50270
 
 # special_tokens_id={'<s>': 0, '<pad>': 1, '</s>': 2, '<unk>': 3, '<mask>': 50264, '<triplet>': 50265, '<subj>': 50266,
@@ -127,6 +128,26 @@ class Wav2Vec2Seq2SeqModConfig(Wav2Vec2Seq2SeqConfig):
         default="",
         metadata={"help": "finetune only LayerNorm and Attention (LNA) layers"}
     )
+    freeze_text_encoder: bool = field(
+        default=False,
+        metadata={"help": "freeze all parameters in the BART text encoder"},
+    )
+    freeze_text_decoder: bool = field(
+        default=False,
+        metadata={"help": "freeze all parameters in the BART text decoder"},
+    )
+    freeze_speech_encoder_ffn: bool = field(
+        default=False,
+        metadata={"help": "freeze fc1/fc2 feed-forward layers in wav2vec encoder"},
+    )
+    freeze_text_encoder_ffn: bool = field(
+        default=False,
+        metadata={"help": "freeze fc1/fc2 feed-forward layers in BART text encoder"},
+    )
+    freeze_text_decoder_ffn: bool = field(
+        default=False,
+        metadata={"help": "freeze fc1/fc2 feed-forward layers in BART text decoder"},
+    )
     adapter_dim: Optional[int] = field(
         default=None,
         metadata={"help": "projection size of the Adapter"}
@@ -177,6 +198,11 @@ class Wav2Vec2Seq2SeqModConfig(Wav2Vec2Seq2SeqConfig):
                           "attention weights (if it's not specified, the "
                           "decoder_attention_dropout is used)"}
     )
+    entity_ratio: float = field(
+        default=0.0,
+        metadata={"help": "0: lấy entity mask từ <entity></entity> (speechre). "
+                        ">0: random chọn tỉ lệ này số token làm entity (asr)"}
+    )
 
 
 @register_model("wav2vec_seq2seq_speechre", dataclass=Wav2Vec2Seq2SeqModConfig)
@@ -190,8 +216,10 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
       - Finetuning only LNA layers
       - Using adapter and length_adaptor modules
     """
-    def __init__(self, encoder, decoder, asr_checkpoint=None):
+    def __init__(self, encoder, decoder, asr_checkpoint=None, entity_ratio=0.0):
         super().__init__(encoder, decoder)
+        assert 0.0 <= entity_ratio <= 1.0, entity_ratio
+        self.entity_ratio = entity_ratio
         if asr_checkpoint:
             model_ckpt = torch.load(asr_checkpoint, map_location="cpu")
             self.load_state_dict(model_ckpt["model"], strict=False)
@@ -211,7 +239,8 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
 
         task.tgt_dict = cls.bart.task.source_dictionary
         model = Wav2Vec2Seq2SeqModModelRE(
-            encoder, decoder, cfg.load_pretrained_asr_from
+            encoder, decoder, cfg.load_pretrained_asr_from,
+            entity_ratio=cfg.entity_ratio,
         )
 
 
@@ -226,6 +255,35 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         model.unfreeze_model(encoder.Rel_compressor)
         model.unfreeze_model(encoder.w2v_model.encoder.layers[-6:])
         model.unfreeze_model(cls.bart.model.decoder.embed_tokens)
+
+        # Apply the explicit freeze policy after the legacy
+        # freeze/unfreeze selectors so those selectors cannot re-enable these
+        # parameters later in model construction.
+        if cfg.freeze_text_encoder:
+            model.freeze_model(encoder.text_encoder)
+        elif cfg.freeze_text_encoder_ffn:
+            model.freeze_ffn_layers(encoder.text_encoder, "text encoder")
+        if cfg.freeze_text_decoder:
+            model.freeze_model(decoder)
+        elif cfg.freeze_text_decoder_ffn:
+            model.freeze_ffn_layers(decoder, "text decoder")
+        if cfg.freeze_speech_encoder_ffn:
+            model.freeze_ffn_layers(encoder.w2v_model.encoder, "speech encoder")
+
+        trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        frozen = sum(p.numel() for p in model.parameters() if not p.requires_grad)
+        logger.info(
+            "Freeze policy: text_encoder=%s, text_decoder=%s, "
+            "speech_encoder_ffn=%s, text_encoder_ffn=%s, text_decoder_ffn=%s, "
+            "trainable_params=%d, frozen_params=%d",
+            cfg.freeze_text_encoder,
+            cfg.freeze_text_decoder,
+            cfg.freeze_speech_encoder_ffn,
+            cfg.freeze_text_encoder_ffn,
+            cfg.freeze_text_decoder_ffn,
+            trainable,
+            frozen,
+        )
 
         return model
 
@@ -376,7 +434,7 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         audi_encoder_out = self.encoder(src_text, src_tokens, src_lengths=src_lengths)
 
         # Mark the location of entities in the input text
-        entity_mask_M = self.get_entity_pos(src_text, start_id=50268, end_id=50269)
+        entity_mask_M = self.get_entity_mask(src_text)
 
         # Remove entity mask '<entity>' and '</entity>'
         src_text_c, entity_mask_c, src_text_len_c = self.Remove_entity_mask(src_text, entity_mask_M)
@@ -629,6 +687,26 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
 
         return Loss
 
+    def get_random_entity_mask(self, src_text, ratio):
+        non_ent = torch.tensor(NON_ENTITY_IDS, device=src_text.device)
+        valid = ~torch.isin(src_text, non_ent)                    # [B, L]
+        n_valid = valid.sum(-1)                                   # [B]
+        k = (n_valid.float() * ratio).round().long().clamp(min=1)
+        k = torch.minimum(k, n_valid.clamp(min=1))
+        if self.training:
+            score = torch.rand(src_text.shape, device=src_text.device)
+        else:   # eval deterministic để valid loss ổn định
+            g = torch.Generator(device=src_text.device)
+            g.manual_seed(0)
+            score = torch.rand(src_text.shape, device=src_text.device, generator=g)
+        score = score.masked_fill(~valid, 2.0)
+        rank = score.argsort(-1).argsort(-1)
+        return (rank < k.unsqueeze(-1)) & valid
+
+    def get_entity_mask(self, src_text):
+        if self.entity_ratio > 0:
+            return self.get_random_entity_mask(src_text, self.entity_ratio)
+        return self.get_entity_pos(src_text, start_id=50268, end_id=50269)
 
     def get_entity_pos(self, input, start_id, end_id):
         entity_start_mask = (input == start_id)
@@ -721,7 +799,7 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         audi_encoder_out = self.encoder(src_text, src_tokens, src_lengths=src_lengths)
 
         # Mark the location of entities in the input text
-        entity_mask = self.get_entity_pos(src_text, start_id=50268, end_id=50269)
+        entity_mask = self.get_entity_mask(src_text)
         # Remove entity mask '<entity>' and '</entity>' and add noise
         # src_text, entity_mask, src_text_lengths = self.Remove_entity_mask(src_text, entity_mask)
         BART_Output = self.BART_forward(src_text, src_text_lengths, prev_output_tokens, entity_mask, encoder_out_s=audi_encoder_out)
@@ -751,7 +829,22 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         for n, p in model.named_parameters():
             p.requires_grad = True
 
+    def freeze_ffn_layers(self, module, component):
+        """Freeze the fc1/fc2 parameters under the supplied module."""
+        frozen_count = 0
+        for name, parameter in module.named_parameters():
+            if re.search(r"(?:^|\.)fc[12]\.", name):
+                parameter.requires_grad_(False)
+                frozen_count += 1
+        logger.info(
+            "Froze %d %s FFN parameter tensors (fc1/fc2)",
+            frozen_count,
+            component,
+        )
+
     def freeze_blocks(self, cfg: Wav2Vec2Seq2SeqModConfig):
+        if not cfg.freeze_layers:
+            return
         regex_to_freeze = re.compile(
             "|".join([BLOCKS2REGEX[b] for b in cfg.freeze_layers.split(',')])
         )

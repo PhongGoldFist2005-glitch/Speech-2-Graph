@@ -1,1 +1,18 @@
- # normalize: True
+Questions:
+# normalize: True
+# update/epoch ≈ số batch/epoch ÷ update_freq
+# Tham số max_update quy định số lần update params cho đến khi mô hình dừng train
+# Tham số normalize là tham số dùng để quyết định có normalize đầu vào hay không
+# toàn bộ dữ liệu ở mỗi sample bốc 30% token trong sample để chọn để coi nó là entity và fill đặc trưng speech vào
+# Can thiệp vào phần task train ASR thì cần thiệp vào đâu để xử lý token ở đầu vào ở đâu
+# Code dựa trên repo fairsq đã được customize
+# Tách nhãn -> truyền entity vào, tìm đoạn tách nhãn để tại đó với task ASR thì không tách dựa trên token
+mà tách dựa trên random để truyền vào
+
+Sửa code
+# Phần code triển khai cho task ASR với khả năng chuyển 30% token thành entity -> /sdd/Dubaoset/src/Phong/Graph/speech2graph/SpeechRE-MCAM/IWSLT/AGENT_TASK_entity_ratio.md
+Chưa verify lại đã được chưa
+Sửa lỗi liên quan đến num worker trước
+
+Lưu các trạng thái liên quan đến training
+Test tên tập dữ liệu test (Nếu kết quả sát thì làm báo cáo)

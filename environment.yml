@@ -182,4 +182,3 @@ dependencies:
       - tzdata==2026.6
       - uv==0.13.7
       - webencodings==0.5.1
-prefix: /home/phong/miniconda3/envs/speechre

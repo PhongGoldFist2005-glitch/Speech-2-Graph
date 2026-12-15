@@ -30,6 +30,62 @@ Prefix = os.environ.get("IWSLT_ROOT", os.path.join(os.environ.get("Prefix", ""),
 logger = logging.getLogger(__name__)
 
 
+class BartBPETextEncoder:
+    """Pickle-safe, lazy BART-compatible BPE encoder for dataset workers.
+
+    The encoder stores only BPE asset paths and scalar settings. The GPT-2 BPE
+    implementation is created on first use in each worker, rather than
+    serializing the BART hub interface (which is inference-prepared and owns a
+    model).
+    """
+
+    def __init__(self, encoder_json, vocab_bpe, max_positions, special_tokens):
+        self.encoder_json = os.fspath(encoder_json)
+        self.vocab_bpe = os.fspath(vocab_bpe)
+        self.max_positions = int(max_positions)
+        self.special_tokens = tuple(special_tokens)
+        self._bpe = None
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["_bpe"] = None
+        return state
+
+    def _get_bpe(self):
+        if self._bpe is None:
+            from fairseq.data.encoders.gpt2_bpe import GPT2BPE, GPT2BPEConfig
+
+            config = GPT2BPEConfig(
+                gpt2_encoder_json=self.encoder_json,
+                gpt2_vocab_bpe=self.vocab_bpe,
+            )
+            self._bpe = GPT2BPE(config)
+            logger.info(
+                "[BPE worker] initialized pid=%d encoder_json=%s",
+                os.getpid(),
+                self.encoder_json,
+            )
+        return self._bpe
+
+    def encode(self, sentence, dictionary):
+        """Match BARTHubInterface.encode while using only BPE and dictionary."""
+        tokens = ""
+        token_list = sentence.split()
+        bpe = self._get_bpe()
+
+        for i, word in enumerate(token_list):
+            prefix = "" if i == 0 else " "
+            if word in self.special_tokens:
+                tokens += prefix + word
+            else:
+                tokens += prefix + bpe.encode(prefix + word)
+
+        if len(tokens.split(" ")) > self.max_positions - 2:
+            tokens = " ".join(tokens.split(" ")[: self.max_positions - 2])
+        bpe_sentence = "<s> " + tokens + " </s>"
+        return dictionary.encode_line(bpe_sentence, append_eos=False).long()
+
+
 class S2TDataConfig(object):
     """Wrapper class for data config YAML"""
 
@@ -292,12 +348,6 @@ class SpeechToTextDataset(FairseqDataset):
 
         self.pre_tokenizer = pre_tokenizer
         self.bpe_tokenizer = bpe_tokenizer
-
-        # 直接定义分词器
-        from transformers import BartTokenizer
-        self.tokenizer = BartTokenizer.from_pretrained(Prefix + "/Data/bartre")
-        # self.tokenizer.add_special_tokens({"additional_special_tokens": ["<triplet>", "<subj>", "<obj>"]})
-        # self.src_text = self.get_src_text()
         logger.info(self.__repr__())
 
     def get_src_text(self):
@@ -344,15 +394,13 @@ class SpeechToTextDataset(FairseqDataset):
             assert all(t in self.tgt_dict for t in tgt_lang_tags)
 
     def tokenize_text(self, text: str):
-        # print(text)
         if self.pre_tokenizer is not None:
-            text = self.pre_tokenizer.encode(text)
+            if isinstance(self.pre_tokenizer, BartBPETextEncoder):
+                text = self.pre_tokenizer.encode(text, self.tgt_dict)
+            else:
+                text = self.pre_tokenizer.encode(text)
         if self.bpe_tokenizer is not None:
             text = self.bpe_tokenizer.encode(text)
-        # if self.tokenizer is not None:
-        #     text = self.tokenizer.tokenize(text)
-        #     text = " ".join(text)
-        # print(text)
         return text
 
     # 真正处理数据的函数
