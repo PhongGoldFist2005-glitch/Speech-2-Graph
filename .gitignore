@@ -41,4 +41,6 @@ speech2graph/SpeechRE-MCAM/IWSLT/Save/speechre_conll04_part_part_6/tb_logs/train
 speech2graph/SpeechRE-MCAM/IWSLT/Save/speechre_conll04_part_part_6_ver_2/
 speech2graph/SpeechRE-MCAM/IWSLT/Save/speechre_conll04_part_part_6_ver_3/
 speech2graph/SpeechRE-MCAM/IWSLT/WavAugment/
+speech2graph/SpeechRE-MCAM/IWSLT/Data/train_mustc.tsv
+speech2graph/SpeechRE-MCAM/train_raw_new_11.tsv
 skills/env.md
