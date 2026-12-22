@@ -3,7 +3,7 @@
 common:
   seed: 1
   user_dir: ${env:IWSLT_ROOT}/fairseq_modules/
-  tensorboard_logdir: ${env:SAVE_DIR}/speechre_conll04_part_part_6_ver_3/tb_logs/
+  tensorboard_logdir: ${env:SAVE_DIR}/speechre_tacred_part_part/tb_logs/
   fp16: True
   memory_efficient_fp16: True
 
@@ -22,17 +22,17 @@ task:
 
 distributed_training:
   ddp_backend: no_c10d
-  distributed_timeout_seconds: 1800
+  distributed_timeout_seconds: 4800
 #  find_unused_parameters: True
-
+# train_conll04_map_new, ,train_common-voice, train_re-tacred_new, dev_conll04_map_new, dev_common-voice, dev_re-tacred_top10
 dataset:
-  train_subset: train_conll04_map_new,train_re-tacred_new,train_common-voice
-  valid_subset: dev_conll04_map_new,dev_re-tacred_top10,dev_common-voice
-  num_workers: 8
-  max_tokens: 500_000 #1600_000             # 50s @ 16kHz  1_150_000  480_000  5000_000  2000_000
+  train_subset: train_re-tacred_new
+  valid_subset: dev_re-tacred_top10
+  num_workers: 4
+  max_tokens: 480_000 #1600_000             # 50s @ 16kHz  1_150_000  480_000  5000_000  2000_000
   batch_size: 8
   required_batch_size_multiple: 1
-  max_tokens_valid: 1000_000 # 2000_000
+  max_tokens_valid: 960_000 # 2000_000
   skip_invalid_size_inputs_valid_test: True
   validate_interval_updates: 1000   #116  #522 50
 #  validate_interval: 1
@@ -42,10 +42,10 @@ criterion:
   label_smoothing: 0.2
   ignore_prefix_size: 1
   alpha: 0.8  # CL loss
-  beta: 0.2   # combined CTC and alignment loss
+  beta: 0.2   # CTC loss
 
 checkpoint:
-  save_dir: ${env:SAVE_DIR}/speechre_conll04_part_part_6_ver_3/ckpts/
+  save_dir: ${env:SAVE_DIR}/speechre_tacred_part_part/ckpts/
   save_interval_updates: 1000  #116 #600   2013
 #  keep_interval_updates: 10
 #  keep_best_checkpoints: 5
@@ -57,10 +57,10 @@ checkpoint:
 
 optimization:
   lr: [1e-04]
-  max_update: 48000             # Mô hình train không theo epochs mà theo số lần update
-  update_freq: [4]
+  max_update: 16000             # Mô hình train không theo epochs mà theo số lần update
+  update_freq: [16]
   sentence_avg: True
-  clip_norm: 10.0
+  clip_norm: 100.0
 
 optimizer:
     _name: adam
@@ -86,7 +86,8 @@ model:
   w2v_path: ${env:WAV2VEC_ROOT}/wav2vec_vox_960h_pl.pt
   load_pretrained_decoder_from: ${env:BART_ROOT}
   entity_ratio: 0
-  load_pretrained_asr_from: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_2/ckpts/checkpoint_best.pt
+  semantic_projection_layers: 3
+  load_pretrained_asr_from: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_3/ckpts/checkpoint.best_loss_0.00.pt
   autoregressive: True
   feature_grad_mult: 0.0
 
@@ -123,7 +124,7 @@ model:
 
 hydra:
   run:
-    dir: ${env:SAVE_DIR}/speechre_conll04_part_part_6_ver_3/hydra_outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: ${env:SAVE_DIR}/speechre_tacred_part_part/hydra_outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
   sweep:
-    dir: ${env:SAVE_DIR}/speechre_conll04_part_part_6_ver_3/hydra_multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: ${env:SAVE_DIR}/speechre_tacred_part_part/hydra_multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
     subdir: ${hydra.job.num}

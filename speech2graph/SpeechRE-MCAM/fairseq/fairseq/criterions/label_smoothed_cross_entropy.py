@@ -46,7 +46,7 @@ class LabelSmoothedCrossEntropyCriterionConfig(FairseqDataclass):
     )
     beta: float = field(
         default=1.0,
-        metadata={"help": "weight for the combined CTC and alignment term"},
+        metadata={"help": "weight for the CTC loss"},
     )
 
 
@@ -183,14 +183,14 @@ class LabelSmoothedCrossEntropyCriterion(FairseqCriterion):
         # loss11, nll_loss11 = self.compute_loss(model, net_output11, sample, reduce=reduce)
         # CTC_loss = self.compute_loss_ctc(enc_out1, sample, self.Step)
 
-        decoder_out, CTC_inputs, Loss_KD, Loss_CL, CTC_loss = model(sample, self.Step, train=train)
+        decoder_out, CTC_inputs, Loss_KD, Loss_CL, _ = model(sample, self.Step, train=train)
         # RE task loss
         loss_t, nll_loss_t = self.compute_loss(model, decoder_out[0], sample, reduce=reduce)
         loss_m, nll_loss_m = self.compute_loss(model, decoder_out[1], sample, reduce=reduce)
         loss_s, nll_loss_s = self.compute_loss(model, decoder_out[-1], sample, reduce=reduce)
 
         # ctc loss
-        CTC_loss += self.compute_loss_ctc(CTC_inputs, sample, self.Step)
+        CTC_loss = self.compute_loss_ctc(CTC_inputs, sample, self.Step)
 
         if model.training and self.Step % 300 == 0:
             self.Loss = [l / 300.0 for l in self.Loss]
@@ -208,8 +208,8 @@ class LabelSmoothedCrossEntropyCriterion(FairseqCriterion):
 
         weighted_cl_loss = self.alpha * Loss_CL
         weighted_ctc_loss = self.beta * CTC_loss
-        loss = loss_s + loss_t + weighted_cl_loss + weighted_ctc_loss + Loss_KD
-        nll_loss = nll_loss_s + nll_loss_t + weighted_cl_loss + weighted_ctc_loss + Loss_KD
+        loss = loss_s + loss_t + loss_m + weighted_cl_loss + weighted_ctc_loss + Loss_KD
+        nll_loss = nll_loss_s + nll_loss_t + nll_loss_m + weighted_cl_loss + weighted_ctc_loss + Loss_KD
 
         if(torch.isnan(loss).any() or torch.isinf(loss).any()):
             logger.info("============== Loss is NaN or Inf =============")

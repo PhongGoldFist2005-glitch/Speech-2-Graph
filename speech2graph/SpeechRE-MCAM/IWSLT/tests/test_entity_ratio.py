@@ -56,7 +56,8 @@ class EntityRatioTests(unittest.TestCase):
 
     def test_marker_based_get_entity_pos_marks_only_interior(self):
         tokens = torch.tensor([[50268, 41, 42, 50269, 1, 50268, 43, 50269]])
-        mask = self.model.get_entity_pos(tokens, start_id=50268, end_id=50269)
+        with patch.object(self.model, "entity_ratio", 0.0):
+            mask = self.model.get_entity_mask(tokens)
         expected = torch.tensor([[False, True, True, False, False, False, True, False]])
         self.assertTrue(torch.equal(mask, expected))
 
@@ -85,9 +86,8 @@ class EntityRatioTests(unittest.TestCase):
             captured["alignment_probs"] = original_softmax(logits, *args, **kwargs)
             return captured["alignment_probs"]
 
-        # Keep the production path that consumes entity_mask; its alternative
-        # random-mask branch is tested separately by the entity-ratio test.
-        with patch("random.random", return_value=1.0), patch(
+        # This draw would have triggered the former random mask override.
+        with patch("random.random", return_value=0.0), patch(
             "torch.nn.functional.softmax", side_effect=capture_softmax
         ):
             mixed, mixed_with_speech, applied_mask, _, _ = (

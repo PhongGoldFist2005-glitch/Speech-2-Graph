@@ -1,4 +1,5 @@
 #! /bin/bash
+set -o pipefail
 source /sdd/Dubaoset/src/Phong/Graph/env.sh      # để có ROOT, cache, CUDA...
 
 export Prefix=/sdd/Dubaoset/src/Phong/Graph/speech2graph/SpeechRE-MCAM
@@ -19,7 +20,7 @@ export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1}   # đổi theo GPU mu�
 NGPU=$(echo $CUDA_VISIBLE_DEVICES | tr ',' '\n' | wc -l)
 
 mkdir -p $IWSLT_ROOT/logs
-mkdir -p $SAVE_DIR/lna_ed_adapt_mustc_ver_2/ckpts
+mkdir -p $SAVE_DIR/lna_ed_adapt_mustc_ver_3/ckpts
 
 
 echo "Starting ASR Pretraining with MuST-C dataset..."
@@ -27,4 +28,4 @@ python $FAIRSEQ_ROOT/fairseq_cli/hydra_train.py \
     --config-dir $IWSLT_ROOT/config/ \
     --config-name lna_ed_adapt_mustc.yaml \
     distributed_training.distributed_world_size=$NGPU \
-    2>&1 | tee $IWSLT_ROOT/logs/lna_ed_adapt_mustc_ver_2.train.log
+    2>&1 | tee $IWSLT_ROOT/logs/lna_ed_adapt_mustc_ver_3.train.log

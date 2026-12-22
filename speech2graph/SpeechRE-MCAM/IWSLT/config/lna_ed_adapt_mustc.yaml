@@ -3,7 +3,7 @@
 common:
   seed: 2
   user_dir: ${env:IWSLT_ROOT}/fairseq_modules/
-  tensorboard_logdir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_2/tb_logs/
+  tensorboard_logdir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_3/tb_logs/
   fp16: True
   memory_efficient_fp16: True
 
@@ -22,7 +22,7 @@ task:
 
 distributed_training:
   find_unused_parameters: True
-  distributed_timeout_seconds: 1800  # 30 minutes, including the final checkpoint wait
+  distributed_timeout_seconds: 4800  # 30 minutes, including the final checkpoint wait
 
 dataset:
   train_subset: train_mustc
@@ -39,10 +39,10 @@ criterion:
   label_smoothing: 0.2
   ignore_prefix_size: 1
   alpha: 0.8  # CL loss
-  beta: 0.2   # combined CTC and alignment loss
+  beta: 0.2   # CTC loss
 
 checkpoint:
-  save_dir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_2/ckpts/
+  save_dir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_3/ckpts/
   save_interval_updates: 1000
   keep_interval_updates: 10
   keep_best_checkpoints: 5
@@ -52,7 +52,7 @@ optimization:
   max_update: 32000             # ~15-20 epochs depending on batch size num_updates=26500
   update_freq: [16]
   sentence_avg: True
-  clip_norm: 10.0
+  clip_norm: 100.0
 
 optimizer:
   _name: adam
@@ -80,7 +80,8 @@ model:
   w2v_path: ${env:WAV2VEC_ROOT}/wav2vec_vox_960h_pl.pt
   load_pretrained_decoder_from: ${env:BART_ROOT}
   autoregressive: True
-  entity_ratio: 0
+  entity_ratio: 0.3
+  semantic_projection_layers: 3
   feature_grad_mult: 0.0
 
   apply_mask: True
@@ -116,7 +117,7 @@ model:
 
 hydra:
   run:
-    dir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_2/hydra_outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_3/hydra_outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
   sweep:
-    dir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_2/hydra_multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: ${env:SAVE_DIR}/lna_ed_adapt_mustc_ver_3/hydra_multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
     subdir: ${hydra.job.num}

@@ -613,7 +613,6 @@ class TransformerEncoder(FairseqEncoder):
     def Alignment_forward(self, speech, text, pad_mask_s, pad_mask_t, entity_mask, share_layer_forward=None,
                                Rel_compressor=None, Contra_loss=None):
         import torch.nn.functional as F
-        import random
 
         len_s = (1.0 - pad_mask_s.float()).sum(-1)
         len_t = (1.0 - pad_mask_t.float()).sum(-1)
@@ -641,14 +640,12 @@ class TransformerEncoder(FairseqEncoder):
         score_t_s = F.softmax(score_t_s, dim=-1)
         text_s = torch.matmul(score_t_s.to(speech), speech.transpose(0, 1)).transpose(0, 1)
 
-        Loss = Contra_loss(text_s.transpose(0, 1), text.transpose(0, 1), mask=pad_mask_t)
-        Loss_H = (score_t_s * (score_t_s > 0.7).float().detach()).sum() / score_t_s.size(0)
+        auxiliary_loss = speech.new_zeros(())
+        if Contra_loss is not None:
+            auxiliary_loss = Contra_loss(text_s.transpose(0, 1), text.transpose(0, 1), mask=pad_mask_t)
 
-        # mixup
-        if (random.random() < 0.3):
-            mask_t = (torch.rand(text.size()[:-1]) <= 0.3).unsqueeze(-1).to(text)
-        else:
-            mask_t = entity_mask.transpose(0, 1).unsqueeze(-1).to(text)
+        # Use the positions selected by the ASR or SpeechRE mask.
+        mask_t = entity_mask.transpose(0, 1).unsqueeze(-1).to(text)
 
         text_1 = mask_t * text_s + (1.0 - mask_t) * text
 
@@ -666,7 +663,7 @@ class TransformerEncoder(FairseqEncoder):
         text = share_layer_forward(text, pad_mask_t)
         text_1 = share_layer_forward(text_1, pad_mask_t)
 
-        return text, text_1, mask_t.transpose(0, 1).squeeze(-1).to(entity_mask), pad_mask_t, Loss
+        return text, text_1, mask_t.transpose(0, 1).squeeze(-1).to(entity_mask), pad_mask_t, auxiliary_loss
 
 
     @torch.jit.export

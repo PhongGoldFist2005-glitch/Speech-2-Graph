@@ -203,6 +203,11 @@ class Wav2Vec2Seq2SeqModConfig(Wav2Vec2Seq2SeqConfig):
         metadata={"help": "0: lấy entity mask từ <entity></entity> (speechre). "
                         ">0: random chọn tỉ lệ này số token làm entity (asr)"}
     )
+    semantic_projection_layers: Optional[int] = field(
+        default=None,
+        metadata={"help": "number of BART layers moved into the trainable semantic projection "
+                          "(unset for legacy checkpoints)"},
+    )
 
 
 @register_model("wav2vec_seq2seq_speechre", dataclass=Wav2Vec2Seq2SeqModConfig)
@@ -216,13 +221,19 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
       - Finetuning only LNA layers
       - Using adapter and length_adaptor modules
     """
-    def __init__(self, encoder, decoder, asr_checkpoint=None, entity_ratio=0.0):
+    def __init__(
+        self, encoder, decoder, asr_checkpoint=None, entity_ratio=0.0,
+        separate_semantic_projection=False,
+    ):
         super().__init__(encoder, decoder)
         assert 0.0 <= entity_ratio <= 1.0, entity_ratio
         self.entity_ratio = entity_ratio
+        self.separate_semantic_projection = separate_semantic_projection
         if asr_checkpoint:
             model_ckpt = torch.load(asr_checkpoint, map_location="cpu")
-            self.load_state_dict(model_ckpt["model"], strict=False)
+            self.load_state_dict(
+                model_ckpt["model"], strict=separate_semantic_projection
+            )
         # self.encoder.Generate_len_adaptor()
 
     @classmethod
@@ -233,7 +244,11 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         encoder.text_encoder = cls.encoder_text
         encoder.Rel_compressor = cls.Rel_compressor
 
-        encoder.Semantic_share_layer = cls.encoder_text.layers[-(cls.share_layer_n):]
+        projection_layers = getattr(cfg, "semantic_projection_layers", None)
+        encoder.Semantic_share_layer = encoder.text_encoder.layers[-cls.share_layer_n:]
+        if projection_layers is not None:
+            encoder.text_encoder.layers = encoder.text_encoder.layers[:-projection_layers]
+            encoder.text_encoder.num_layers = len(encoder.text_encoder.layers)
         encoder.projection = copy.deepcopy(decoder.output_projection)
         cls.W = encoder.projection
 
@@ -241,6 +256,7 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         model = Wav2Vec2Seq2SeqModModelRE(
             encoder, decoder, cfg.load_pretrained_asr_from,
             entity_ratio=cfg.entity_ratio,
+            separate_semantic_projection=projection_layers is not None,
         )
 
 
@@ -347,12 +363,16 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
             gen_args.beam = 5
         cls.generator_trip = bart.task.build_generator(bart.models, gen_args)
 
-        cls.share_layer_n = 4
+        projection_layers = getattr(cfg, "semantic_projection_layers", None)
+        cls.share_layer_n = 4 if projection_layers is None else projection_layers
+        if not 1 <= cls.share_layer_n < len(cls.encoder_text.layers):
+            raise ValueError("semantic_projection_layers must leave at least one BART text layer")
         # cls.Rel_compressor = Cross_Attention(copy.deepcopy(cls.bart.model.args))  #cls.encoder_text.layers[-1]
         cls.Rel_compressor = Cross_Attention(copy.deepcopy(cls.bart.model.args), cls.encoder_text.layers[-(cls.share_layer_n + 1)])
         cls.Blank = cls.Rel_compressor.Blank_token
         cls.Blank.data = bart.model.decoder.embed_tokens.weight.data[0]
-        cls.bart.model.encoder.add_blank_tokens(cls.Blank)
+        if projection_layers is None:
+            cls.bart.model.encoder.add_blank_tokens(cls.Blank)
         cls.GRL = cls.Rel_compressor.grl
         cls.T = cls.Rel_compressor.T
 
@@ -554,16 +574,20 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
             # compression_F= self.encoder.compression_forward
             # compression_F=compression_F
         )
+        text_state_index = -1
+        if not self.separate_semantic_projection:
+            # Legacy text encoders still contain the shared projection layers.
+            text_state_index -= len(self.encoder.Semantic_share_layer)
+        text_state = encoder_out["encoder_states"][text_state_index]
 
         Alig_input={
             "speech":encoder_out_s["encoder_embedding"][0],
-            "text":encoder_out['encoder_states'][-(self.share_layer_n+1)],
+            "text":text_state,
             "pad_mask_s":encoder_out_s['encoder_padding_mask'][1],
             "pad_mask_t":encoder_out['encoder_padding_mask'][0],
             "entity_mask":entity_mask,
             "share_layer_forward":self.encoder.share_layer_forward,
             "Rel_compressor":self.encoder.Rel_compressor,
-            "Contra_loss": self.Contra_loss_C,
         }
 
         Q_n = encoder_out_s["encoder_out"][0].size(0) - encoder_out_s['encoder_states'][0].size(0)
@@ -573,7 +597,7 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
 
         # some feature sequence recoder
         en_out_s = [encoder_out_s["encoder_embedding"][0].transpose(0, 1), encoder_out_s['encoder_states'][0].transpose(0, 1)]
-        en_out_t = [encoder_out['encoder_states'][-(self.share_layer_n+1)].transpose(0, 1), x_t[Q_n:].transpose(0, 1), x_ts[Q_n:].transpose(0, 1)]
+        en_out_t = [text_state.transpose(0, 1), x_t[Q_n:].transpose(0, 1), x_ts[Q_n:].transpose(0, 1)]
         # pad_mask_s1 = encoder_out_s['encoder_padding_mask'][0]
         pad_mask_t1 = encoder_out['encoder_padding_mask'][0]
         en_out_pro = [x_t[:Q_n].transpose(0, 1), x_ts[:Q_n].transpose(0, 1),encoder_out_s["encoder_out"][0][:Q_n].transpose(0, 1)]
@@ -655,22 +679,6 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         Loss2 = Loss2 / decoder_s[0].size(0)
 
         return Loss1
-
-    def Contra_loss_C(self, x, y, mask=None, T=0.1):
-        y = y.detach()
-        Loss1 = (F.pairwise_distance(x, y, p=2) * (1.0 - mask.to(x))).sum() / x.size(0)
-
-        x = F.normalize(x.float(), dim=-1, p=2)
-        y = F.normalize(y.float(), dim=-1, p=2)
-        # T = self.GRL(self.T[1])[0]
-        mask_p = mask.to(x).unsqueeze(1) * (-1e6)
-        x_y = -1 * torch.log(F.softmax(torch.matmul(x, y.transpose(-2, -1)) / T + mask_p, dim=-1) + 1e-6)
-        y_x = -1 * torch.log(F.softmax(torch.matmul(y, x.transpose(-2, -1)) / T + mask_p, dim=-1) + 1e-6)
-        label = torch.eye(y_x.size(-1)).unsqueeze(0).expand(x_y.size(0), -1, -1).to(y_x) * (1.0 - mask.unsqueeze(-1).float())
-        Loss = (x_y * label + y_x * label).sum() / x.size(0)
-
-        # return (Loss + Loss1) / 2.0
-        return Loss
 
     def Contra_loss(self, x, y, T=0.1):
         # y = y.detach()
@@ -809,10 +817,8 @@ class Wav2Vec2Seq2SeqModModelRE(Wav2Vec2Seq2SeqModel):
         enc_out_t, enc_out_s = BART_Output["en_out_t"][0], BART_Output["en_out_s"][0]
         CTC_input = self.get_CTC_input2(src_text.clone(), src_text_lengths.clone(), enc_out_t.clone(), enc_out_s.clone(), audio_len.clone())
 
-        # Relation Alignment
-        Loss1 = self.Contra_loss(BART_Output["en_out_pro"][-1], BART_Output["en_out_pro"][0]) #+ BART_Output["Loss"]
-        # Loss1 += self.Contra_loss(BART_Output["en_out_pro"][1], BART_Output["en_out_pro"][0])
-        # Loss1 = Loss1 / 2.0
+        # Sentence-level contrastive loss.
+        Loss1 = self.Contra_loss(BART_Output["en_out_pro"][-1], BART_Output["en_out_pro"][0])
 
         # KL loss
         mask = sample['target'] != 1
