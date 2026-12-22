@@ -269,6 +269,42 @@ du -sh $ROOT/.cache/*
 
 ## Bước 12. Chạy train
 
+### Tải dữ liệu và mô hình từ Hugging Face
+
+| Repo Hugging Face | File cần tải | Thư mục sau khi giải nén |
+| --- | --- | --- |
+| [Speech2Graph Dataset](https://huggingface.co/datasets/PhongGoldFish/Speech2Graph) | `data.zip` | `IWSLT/Data/` |
+| [IWSLT Models](https://huggingface.co/PhongGoldFish/iwslt-models) | `pre-trained_models.zip` | `IWSLT/Pre-trained_models/` |
+
+Dùng [Hugging Face CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli) và `bsdtar`. Repo model là riêng tư. Xin quyền truy cập từ chủ repo, rồi chạy `hf auth login` với token có quyền đọc. Hai file ZIP và dữ liệu đã giải nén cần khoảng 200 GB dung lượng trống.
+
+Sau khi nạp `env.sh` ở Bước 2, tải và giải nén bằng các lệnh dưới đây.
+
+```bash
+iwslt_dir="$ROOT/speech2graph/SpeechRE-MCAM/IWSLT"
+hf download PhongGoldFish/Speech2Graph data.zip --repo-type dataset --local-dir "$iwslt_dir/downloads"
+hf download PhongGoldFish/iwslt-models pre-trained_models.zip --local-dir "$iwslt_dir/downloads"
+
+bsdtar -xf "$iwslt_dir/downloads/data.zip" -C "$iwslt_dir" --strip-components 8
+bsdtar -xf "$iwslt_dir/downloads/pre-trained_models.zip" -C "$iwslt_dir" --strip-components 8
+```
+
+`--strip-components 8` bỏ tiền tố đường dẫn của máy tạo ZIP để hai thư mục được đặt trực tiếp trong `IWSLT/`.
+
+Cấu hình CoNLL04 mặc định còn cần checkpoint ASR ở `IWSLT/Save/lna_ed_adapt_mustc_ver_3/ckpts/checkpoint.best_loss_0.00.pt`. Bạn có thể dùng checkpoint từ lượt pretrain MuST-C hoặc tải `trained_model.zip` từ cùng repo model và chỉ giải nén checkpoint cần dùng.
+
+```bash
+hf download PhongGoldFish/iwslt-models trained_model.zip --local-dir "$iwslt_dir/downloads"
+archive_prefix=sdd/Dubaoset/src/Phong/Graph/speech2graph/SpeechRE-MCAM/IWSLT
+asr_checkpoint=Save/lna_ed_adapt_mustc_ver_3/ckpts/checkpoint.best_loss_0.00.pt
+bsdtar -xf "$iwslt_dir/downloads/trained_model.zip" -C "$iwslt_dir" --strip-components 8 \
+  "$archive_prefix/$asr_checkpoint"
+```
+
+Nếu dùng checkout ở đường dẫn khác, cập nhật đường dẫn `source` và biến `Prefix` trong `IWSLT/run_train.sh`. Kiểm tra cột `audio` trong hai file TSV train/validation để các đường dẫn trỏ đến audio đã giải nén.
+
+### Khởi động train
+
 Script ghi log bằng `tee` vào `logs/`, thư mục phải tồn tại trước:
 
 ```bash
